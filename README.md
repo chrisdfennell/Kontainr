@@ -184,9 +184,24 @@ Mount a volume to `/app/data` to persist:
 - Docker host configurations (remote server connections)
 - Registry connections and Git stack configurations
 - Webhook configuration, scheduled restarts, and log alert rules
-- Historical metrics database (SQLite)
+- Historical metrics database (SQLite, `kontainr-metrics.db`)
 - Host URL, theme, timezone, favorites, and app settings
-- Encryption keys
+- Encryption keys (in `keys/`, unless `KONTAINR_KEYS` points elsewhere)
+
+That one mount is all Kontainr needs; `KONTAINR_DATA` and `KONTAINR_KEYS` only have to be set
+to move things somewhere else.
+
+A named volume (as in the examples above) works as is. A **bind mount** of a host directory
+must be writable by the user the container runs as, which is UID 10001 unless you set
+another one. Either hand the directory to that user:
+
+```bash
+mkdir -p ./kontainr/data && sudo chown -R 10001:10001 ./kontainr/data
+```
+
+or run the container as the directory's owner, e.g. `user: "1000:1000"` in compose. If the
+directory is not writable, Kontainr stops at startup with a message naming the directory
+instead of failing later in the key ring or the metrics database.
 
 ### Remote Docker Hosts
 

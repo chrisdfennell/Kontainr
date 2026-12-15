@@ -25,17 +25,28 @@ var authOptions = isEfDesignTime
     : AuthOptions.FromConfiguration(builder.Configuration);
 builder.Services.AddSingleton(authOptions);
 
-var dataDir = builder.Configuration["KONTAINR_DATA"]
-    ?? Path.Combine(builder.Environment.ContentRootPath, "data");
-SecureDirectory.Create(dataDir);
+var paths = KontainrPaths.FromConfiguration(builder.Configuration, builder.Environment.ContentRootPath);
 
-// The key ring can live on a separate volume from the data it protects, so that a
-// backup or a shared mount of the data directory does not also hand over the keys.
-var keysDir = builder.Configuration["KONTAINR_KEYS"] ?? Path.Combine(dataDir, "keys");
-SecureDirectory.Create(keysDir);
+// The data and key directories must be writable before anything else touches them. A bind
+// mount owned by another user would otherwise surface as a stack trace from Data Protection
+// or SQLite; say what is wrong and how to fix it instead.
+using (var bootLoggerFactory = LoggerFactory.Create(logging => logging.AddConsole()))
+{
+    var bootLogger = bootLoggerFactory.CreateLogger("Kontainr.Startup");
+    try
+    {
+        SecureDirectory.Create(paths.DataDir, bootLogger);
+        SecureDirectory.Create(paths.KeysDir, bootLogger);
+    }
+    catch (DirectoryNotWritableException ex)
+    {
+        bootLogger.LogCritical("{Message}", ex.Message);
+        return 1;
+    }
+}
 
 builder.Services.AddDataProtection()
-    .PersistKeysToFileSystem(new DirectoryInfo(keysDir));
+    .PersistKeysToFileSystem(new DirectoryInfo(paths.KeysDir));
 
 // Encrypt the key ring itself when a passphrase is supplied. Without it the keys are
 // stored in the clear and are only as protected as the filesystem they sit on.
@@ -50,7 +61,7 @@ if (!string.IsNullOrWhiteSpace(keyPassphrase))
 
 // SQLite metrics database
 builder.Services.AddDbContextFactory<MetricsDbContext>(options =>
-    options.UseSqlite($"Data Source={Path.Combine(dataDir, "kontainr-metrics.db")}"));
+    options.UseSqlite($"Data Source={paths.MetricsDbPath}"));
 
 // Health checks (liveness + metrics DB readiness)
 builder.Services.AddHealthChecks()
@@ -105,7 +116,7 @@ if (string.IsNullOrWhiteSpace(keyPassphrase))
     startupLogger.LogWarning(
         "KONTAINR_KEY_PASSPHRASE is not set, so the Data Protection key ring in {KeysDir} is stored " +
         "unencrypted. Anyone who can read that directory can decrypt every stored SSH, registry and git " +
-        "credential. Set KONTAINR_KEY_PASSPHRASE to encrypt the key ring at rest.", keysDir);
+        "credential. Set KONTAINR_KEY_PASSPHRASE to encrypt the key ring at rest.", paths.KeysDir);
 }
 
 // Apply EF Core migrations to the metrics database.
@@ -146,3 +157,4 @@ app.MapRazorComponents<App>()
     .AddInteractiveServerRenderMode();
 
 app.Run();
+return 0;

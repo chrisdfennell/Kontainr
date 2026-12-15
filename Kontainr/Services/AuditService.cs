@@ -11,7 +11,7 @@ public class AuditService
 
     public AuditService(IConfiguration config, IWebHostEnvironment env)
     {
-        var dataDir = config["KONTAINR_DATA"] ?? Path.Combine(env.ContentRootPath, "data");
+        var dataDir = KontainrPaths.FromConfiguration(config, env.ContentRootPath).DataDir;
         Directory.CreateDirectory(dataDir);
         _filePath = Path.Combine(dataDir, "audit-log.json");
     }
