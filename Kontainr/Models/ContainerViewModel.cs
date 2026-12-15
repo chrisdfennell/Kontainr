@@ -73,7 +73,8 @@ public class ContainerViewModel
             ComposeProject = labels.TryGetValue("com.docker.compose.project", out var proj) ? proj : null,
             ComposeService = labels.TryGetValue("com.docker.compose.service", out var svc) ? svc : null,
             Created = c.Created,
-            Ports = c.Ports,
+            // Docker 29 sends "Ports": null rather than [] when nothing is published.
+            Ports = c.Ports ?? [],
             IsHostNetwork = c.NetworkSettings?.Networks?.ContainsKey("host") == true,
             HostId = hostId,
             HostName = hostName
