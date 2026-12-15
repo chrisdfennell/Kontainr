@@ -163,6 +163,130 @@ volumes:
   kontainr-data:
 ```
 
+### Hardened: Socket Proxy and a Read-Only Container
+
+Instead of mounting the Docker socket into Kontainr, you can put a socket proxy such as
+[linuxserver/socket-proxy](https://github.com/linuxserver/docker-socket-proxy) in front of it
+and point Kontainr at the proxy with `DOCKER_HOST`. Kontainr then needs no socket, no docker
+group and no capabilities, and can run with a read-only root filesystem:
+
+```yaml
+services:
+  socket-proxy:
+    image: lscr.io/linuxserver/socket-proxy:latest
+    environment:
+      # What Kontainr uses. PING and VERSION are on by default.
+      - CONTAINERS=1
+      - IMAGES=1
+      - NETWORKS=1
+      - VOLUMES=1
+      - INFO=1
+      - EXEC=1            # terminals into containers
+      - POST=1            # anything that changes state (create, remove, pull, prune, ...)
+      - ALLOW_START=1
+      - ALLOW_STOP=1
+      - ALLOW_RESTARTS=1
+      - ALLOW_LOGS=1      # container logs and log alerts
+      - ALLOW_ARCHIVE=1   # the container file browser
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock:ro
+    read_only: true
+    tmpfs:
+      - /run:uid=1000,gid=1000,mode=0755
+      - /tmp:mode=1777
+      - /var/lib/haproxy:uid=1000,gid=1000,mode=0755
+    user: "1000:1000"
+    # Replace 999 with: stat -c '%g' /var/run/docker.sock
+    group_add:
+      - "999"
+    cap_drop: [ALL]
+    security_opt:
+      - no-new-privileges:true
+    healthcheck:
+      test: wget -q -O /dev/null http://127.0.0.1:2375/version || exit 1
+      interval: 10s
+      timeout: 2s
+      retries: 3
+    networks: [docker-api]
+    restart: unless-stopped
+
+  kontainr:
+    image: fennch/kontainr:latest
+    depends_on:
+      socket-proxy:
+        condition: service_healthy
+    ports:
+      - "8080:8080"
+    volumes:
+      - kontainr-data:/app/data
+    environment:
+      - DOCKER_HOST=tcp://socket-proxy:2375
+      - Auth__Username=admin
+      - Auth__Password=change-this-to-something-long
+      - KONTAINR_KEY_PASSPHRASE=generate-a-long-random-value
+    user: "10001:10001"
+    read_only: true
+    tmpfs:
+      - /tmp          # required: ASP.NET Data Protection writes here
+    cap_drop: [ALL]
+    security_opt:
+      - no-new-privileges:true
+    networks: [docker-api, default]
+    restart: unless-stopped
+
+networks:
+  docker-api:
+    internal: true    # only Kontainr can reach the proxy
+
+volumes:
+  kontainr-data:
+```
+
+Kontainr writes only to `/app/data` and `/tmp`, so `read_only: true` works as long as both are
+writable as above. The image has no `curl` or `wget` for a container healthcheck; monitor
+`GET /health` from outside instead (it needs no login).
+
+A proxy narrows the Docker API, it does not sandbox it: with `CONTAINERS` and `POST` on,
+anything that can reach the proxy can still create a container that mounts the host. Keep the
+proxy on an internal network that only Kontainr joins. Compose deploy, Git stacks and
+self-update also start a helper container that mounts the host's `/var/run/docker.sock`
+directly.
+
+### Docker Secrets
+
+Any setting can be read from a file by adding `__FILE` to its name, which is how Docker and
+Compose secrets are mounted (`/run/secrets/<name>`). A trailing newline in the file is
+ignored. When both `NAME` and `NAME__FILE` are set, the file wins. A `__FILE` variable that
+points at a missing or unreadable file stops startup with a message naming the variable and
+path; secret values are never logged.
+
+```yaml
+services:
+  kontainr:
+    image: fennch/kontainr:latest
+    # ... as above ...
+    secrets:
+      - kontainr_username
+      - kontainr_password
+      - kontainr_passphrase
+    environment:
+      - KONTAINR_AUTH_USERNAME__FILE=/run/secrets/kontainr_username
+      - KONTAINR_AUTH_PASSWORD__FILE=/run/secrets/kontainr_password
+      - KONTAINR_KEY_PASSPHRASE__FILE=/run/secrets/kontainr_passphrase
+
+secrets:
+  kontainr_username:
+    file: ./secrets/kontainr_username
+  kontainr_password:
+    file: ./secrets/kontainr_password
+  kontainr_passphrase:
+    file: ./secrets/kontainr_passphrase
+```
+
+`Auth__Username__FILE` and `Auth__Password__FILE` work the same way. Compose bind-mounts
+file secrets with the host file's owner and mode, so the files must be readable by the user
+the container runs as (UID 10001 by default).
+
 ## Configuration
 
 ### Environment Variables
@@ -171,10 +295,12 @@ volumes:
 |----------|-------------|---------|
 | `Auth__Username` | Login username. Required unless `Auth__Disabled` is set | *(none — startup fails)* |
 | `Auth__Password` | Login password. Required unless `Auth__Disabled` is set | *(none — startup fails)* |
+| `KONTAINR_AUTH_USERNAME`, `KONTAINR_AUTH_PASSWORD` | Other names for `Auth__Username` and `Auth__Password`, handy with Docker secrets. Setting both names to different values stops startup | |
 | `Auth__Disabled` | Run with no authentication at all. Logs a warning on every start | `false` |
 | `KONTAINR_KEY_PASSPHRASE` | Encrypts the Data Protection key ring at rest, so reading the data volume alone does not reveal stored credentials | *(none — key ring stored unencrypted)* |
 | `KONTAINR_DATA` | Data directory for settings & metrics | `/app/data` |
 | `KONTAINR_KEYS` | Key ring directory. Point this at a separate volume to keep keys away from the data they protect | `$KONTAINR_DATA/keys` |
+| `DOCKER_HOST` | Docker endpoint for the **Local** host, e.g. `tcp://socket-proxy:2375` or `unix:///path/to/docker.sock`. Plain TCP only; for a remote daemon over TLS add it under **Docker Hosts** instead | `/var/run/docker.sock` |
 | `Security__ContentSecurityPolicy` | Override the default Content-Security-Policy header | *(built-in policy)* |
 
 ### Persistent Data
@@ -184,9 +310,24 @@ Mount a volume to `/app/data` to persist:
 - Docker host configurations (remote server connections)
 - Registry connections and Git stack configurations
 - Webhook configuration, scheduled restarts, and log alert rules
-- Historical metrics database (SQLite)
+- Historical metrics database (SQLite, `kontainr-metrics.db`)
 - Host URL, theme, timezone, favorites, and app settings
-- Encryption keys
+- Encryption keys (in `keys/`, unless `KONTAINR_KEYS` points elsewhere)
+
+That one mount is all Kontainr needs; `KONTAINR_DATA` and `KONTAINR_KEYS` only have to be set
+to move things somewhere else.
+
+A named volume (as in the examples above) works as is. A **bind mount** of a host directory
+must be writable by the user the container runs as, which is UID 10001 unless you set
+another one. Either hand the directory to that user:
+
+```bash
+mkdir -p ./kontainr/data && sudo chown -R 10001:10001 ./kontainr/data
+```
+
+or run the container as the directory's owner, e.g. `user: "1000:1000"` in compose. If the
+directory is not writable, Kontainr stops at startup with a message naming the directory
+instead of failing later in the key ring or the metrics database.
 
 ### Remote Docker Hosts
 

@@ -18,6 +18,39 @@ public class AuthOptionsTests
     }
 
     [Fact]
+    public void Reads_the_KONTAINR_AUTH_names_used_with_Docker_secrets()
+    {
+        var options = AuthOptions.FromConfiguration(
+            Config(("KONTAINR_AUTH_USERNAME", "admin"), ("KONTAINR_AUTH_PASSWORD", "correct horse battery")));
+
+        Assert.True(options.Enabled);
+        Assert.Equal("admin", options.Username);
+        Assert.Equal("correct horse battery", options.Password);
+    }
+
+    [Fact]
+    public void Accepts_both_names_when_they_agree()
+    {
+        var options = AuthOptions.FromConfiguration(Config(
+            ("Auth:Username", "admin"), ("KONTAINR_AUTH_USERNAME", "admin"),
+            ("Auth:Password", "correct horse battery")));
+
+        Assert.Equal("admin", options.Username);
+    }
+
+    [Fact]
+    public void Refuses_two_different_values_for_the_same_credential()
+    {
+        var ex = Assert.Throws<InvalidOperationException>(() => AuthOptions.FromConfiguration(Config(
+            ("Auth:Username", "admin"),
+            ("Auth:Password", "old password value"), ("KONTAINR_AUTH_PASSWORD", "new password value"))));
+
+        Assert.Contains("Auth__Password", ex.Message);
+        Assert.Contains("KONTAINR_AUTH_PASSWORD", ex.Message);
+        Assert.DoesNotContain("password value", ex.Message);
+    }
+
+    [Fact]
     public void Refuses_to_start_when_only_a_username_is_configured()
     {
         var ex = Assert.Throws<InvalidOperationException>(() =>

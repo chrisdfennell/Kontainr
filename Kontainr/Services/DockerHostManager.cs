@@ -29,9 +29,7 @@ public class DockerHostManager : IDisposable
                 "Rotate those credentials — they were readable on disk.", upgraded);
 
         // Always register local host
-        var localClient = OperatingSystem.IsWindows()
-            ? new DockerClientConfiguration(new Uri("npipe://./pipe/docker_engine")).CreateClient()
-            : new DockerClientConfiguration(new Uri("unix:///var/run/docker.sock")).CreateClient();
+        var localClient = new DockerClientConfiguration(DockerEndpoint.Local()).CreateClient();
 
         _hosts["local"] = new ManagedDockerHost
         {

@@ -21,16 +21,18 @@ public class ContainerViewModel
 
     public string PortDisplay => Ports.Count == 0
         ? "-"
-        : string.Join(", ", IsHostNetwork
-            ? Ports.Select(p => $"{p.PrivatePort}/{p.Type}")
-            : Ports.Where(p => p.PublicPort > 0)
-                .Select(p => $"{p.PublicPort}:{p.PrivatePort}/{p.Type}"));
+        : string.Join(", ", PublicPorts.Select(p => IsHostNetwork
+            ? $"{p.PrivatePort}/{p.Type}"
+            : $"{p.PublicPort}:{p.PrivatePort}/{p.Type}"));
 
+    // Docker lists a port once per address family (0.0.0.0 and ::). The IP is not shown, so
+    // those entries are the same port here.
     public IEnumerable<(ushort PublicPort, ushort PrivatePort, string Type)> PublicPorts =>
-        IsHostNetwork
+        (IsHostNetwork
             ? Ports.Select(p => (p.PrivatePort, p.PrivatePort, p.Type))
             : Ports.Where(p => p.PublicPort > 0)
-                .Select(p => (p.PublicPort, p.PrivatePort, p.Type));
+                .Select(p => (p.PublicPort, p.PrivatePort, p.Type)))
+        .Distinct();
 
     public bool IsRunning => State.Equals("running", StringComparison.OrdinalIgnoreCase);
     public bool IsExited => State.Equals("exited", StringComparison.OrdinalIgnoreCase);
@@ -73,7 +75,8 @@ public class ContainerViewModel
             ComposeProject = labels.TryGetValue("com.docker.compose.project", out var proj) ? proj : null,
             ComposeService = labels.TryGetValue("com.docker.compose.service", out var svc) ? svc : null,
             Created = c.Created,
-            Ports = c.Ports,
+            // Docker 29 sends "Ports": null rather than [] when nothing is published.
+            Ports = c.Ports ?? [],
             IsHostNetwork = c.NetworkSettings?.Networks?.ContainsKey("host") == true,
             HostId = hostId,
             HostName = hostName

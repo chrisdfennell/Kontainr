@@ -143,12 +143,15 @@
             });
 
             // Port badge nodes
-            var ports = container.Ports?.Where(p => p.PublicPort > 0).ToList();
+            // One node per port: Docker lists a port once per address family (0.0.0.0 and ::),
+            // and a second element with the same id would be rejected by the graph.
+            var ports = container.Ports?.Where(p => p.PublicPort > 0)
+                .DistinctBy(p => (p.PublicPort, p.PrivatePort, p.Type)).ToList();
             if (ports is not null)
             {
                 foreach (var p in ports)
                 {
-                    var portNodeId = $"p-{container.ID[..12]}-{p.PublicPort}-{p.PrivatePort}";
+                    var portNodeId = $"p-{container.ID[..12]}-{p.PublicPort}-{p.PrivatePort}-{p.Type}";
                     elements.Add(new
                     {
                         data = new
@@ -162,7 +165,7 @@
                     {
                         data = new
                         {
-                            id = $"ep-{container.ID[..12]}-{p.PublicPort}",
+                            id = $"e{portNodeId}",
                             source = cNodeId,
                             target = portNodeId,
                             edgeType = "port",
