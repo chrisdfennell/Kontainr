@@ -44,15 +44,16 @@ public class SecureDirectoryTests : IDisposable
     }
 
     [Fact]
-    public void Reports_an_existing_directory_it_cannot_write_to()
+    public void Reports_a_key_directory_it_cannot_create_in_a_read_only_data_directory()
     {
-        // The bind-mount case from issue #1: the directory exists but belongs to someone else.
-        // Root ignores permission bits, and Windows has none to set, so there is nothing to test there.
+        // The crash from issue #1: /app/data/keys under a data directory the user cannot write to.
+        // (A directory owned by another user, the bind-mount case, needs a second account, so the
+        // write probe for that is checked in a container instead.) Root ignores permission bits,
+        // and Windows has none to set, so there is nothing to test there.
         if (OperatingSystem.IsWindows() || Environment.UserName == "root") return;
 
         File.SetUnixFileMode(_root, UnixFileMode.UserRead | UnixFileMode.UserExecute);
 
-        Assert.Throws<DirectoryNotWritableException>(() => SecureDirectory.Create(_root));
         Assert.Throws<DirectoryNotWritableException>(() => SecureDirectory.Create(Path.Combine(_root, "keys")));
     }
 }
