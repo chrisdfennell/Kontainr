@@ -20,13 +20,8 @@ public class DockerService : IDisposable
         HostName = hostName;
     }
 
-    private static DockerClient CreateLocalClient()
-    {
-        if (OperatingSystem.IsWindows())
-            return new DockerClientConfiguration(new Uri("npipe://./pipe/docker_engine")).CreateClient();
-        else
-            return new DockerClientConfiguration(new Uri("unix:///var/run/docker.sock")).CreateClient();
-    }
+    private static DockerClient CreateLocalClient() =>
+        new DockerClientConfiguration(DockerEndpoint.Local()).CreateClient();
 
     // ── Containers ───────────────────────────────────────────────
 

@@ -43,6 +43,17 @@ using (var bootLoggerFactory = LoggerFactory.Create(logging => logging.AddConsol
         bootLogger.LogCritical("{Message}", ex.Message);
         return 1;
     }
+
+    // Check DOCKER_HOST now rather than on the first page that talks to Docker.
+    try
+    {
+        DockerEndpoint.Local();
+    }
+    catch (InvalidOperationException ex)
+    {
+        bootLogger.LogCritical("{Message}", ex.Message);
+        return 1;
+    }
 }
 
 builder.Services.AddDataProtection()

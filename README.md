@@ -163,6 +163,95 @@ volumes:
   kontainr-data:
 ```
 
+### Hardened: Socket Proxy and a Read-Only Container
+
+Instead of mounting the Docker socket into Kontainr, you can put a socket proxy such as
+[linuxserver/socket-proxy](https://github.com/linuxserver/docker-socket-proxy) in front of it
+and point Kontainr at the proxy with `DOCKER_HOST`. Kontainr then needs no socket, no docker
+group and no capabilities, and can run with a read-only root filesystem:
+
+```yaml
+services:
+  socket-proxy:
+    image: lscr.io/linuxserver/socket-proxy:latest
+    environment:
+      # What Kontainr uses. PING and VERSION are on by default.
+      - CONTAINERS=1
+      - IMAGES=1
+      - NETWORKS=1
+      - VOLUMES=1
+      - INFO=1
+      - EXEC=1            # terminals into containers
+      - POST=1            # anything that changes state (create, remove, pull, prune, ...)
+      - ALLOW_START=1
+      - ALLOW_STOP=1
+      - ALLOW_RESTARTS=1
+      - ALLOW_LOGS=1      # container logs and log alerts
+      - ALLOW_ARCHIVE=1   # the container file browser
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock:ro
+    read_only: true
+    tmpfs:
+      - /run:uid=1000,gid=1000,mode=0755
+      - /tmp:mode=1777
+      - /var/lib/haproxy:uid=1000,gid=1000,mode=0755
+    user: "1000:1000"
+    # Replace 999 with: stat -c '%g' /var/run/docker.sock
+    group_add:
+      - "999"
+    cap_drop: [ALL]
+    security_opt:
+      - no-new-privileges:true
+    healthcheck:
+      test: wget -q -O /dev/null http://127.0.0.1:2375/version || exit 1
+      interval: 10s
+      timeout: 2s
+      retries: 3
+    networks: [docker-api]
+    restart: unless-stopped
+
+  kontainr:
+    image: fennch/kontainr:latest
+    depends_on:
+      socket-proxy:
+        condition: service_healthy
+    ports:
+      - "8080:8080"
+    volumes:
+      - kontainr-data:/app/data
+    environment:
+      - DOCKER_HOST=tcp://socket-proxy:2375
+      - Auth__Username=admin
+      - Auth__Password=change-this-to-something-long
+      - KONTAINR_KEY_PASSPHRASE=generate-a-long-random-value
+    user: "10001:10001"
+    read_only: true
+    tmpfs:
+      - /tmp          # required: ASP.NET Data Protection writes here
+    cap_drop: [ALL]
+    security_opt:
+      - no-new-privileges:true
+    networks: [docker-api, default]
+    restart: unless-stopped
+
+networks:
+  docker-api:
+    internal: true    # only Kontainr can reach the proxy
+
+volumes:
+  kontainr-data:
+```
+
+Kontainr writes only to `/app/data` and `/tmp`, so `read_only: true` works as long as both are
+writable as above. The image has no `curl` or `wget` for a container healthcheck; monitor
+`GET /health` from outside instead (it needs no login).
+
+A proxy narrows the Docker API, it does not sandbox it: with `CONTAINERS` and `POST` on,
+anything that can reach the proxy can still create a container that mounts the host. Keep the
+proxy on an internal network that only Kontainr joins. Compose deploy, Git stacks and
+self-update also start a helper container that mounts the host's `/var/run/docker.sock`
+directly.
+
 ## Configuration
 
 ### Environment Variables
@@ -175,6 +264,7 @@ volumes:
 | `KONTAINR_KEY_PASSPHRASE` | Encrypts the Data Protection key ring at rest, so reading the data volume alone does not reveal stored credentials | *(none — key ring stored unencrypted)* |
 | `KONTAINR_DATA` | Data directory for settings & metrics | `/app/data` |
 | `KONTAINR_KEYS` | Key ring directory. Point this at a separate volume to keep keys away from the data they protect | `$KONTAINR_DATA/keys` |
+| `DOCKER_HOST` | Docker endpoint for the **Local** host, e.g. `tcp://socket-proxy:2375` or `unix:///path/to/docker.sock`. Plain TCP only; for a remote daemon over TLS add it under **Docker Hosts** instead | `/var/run/docker.sock` |
 | `Security__ContentSecurityPolicy` | Override the default Content-Security-Policy header | *(built-in policy)* |
 
 ### Persistent Data
