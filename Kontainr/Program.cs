@@ -10,6 +10,17 @@ using Microsoft.EntityFrameworkCore.Storage;
 
 var builder = WebApplication.CreateBuilder(args);
 
+// Docker secrets: NAME__FILE=/run/secrets/x sets NAME from that file and wins over NAME itself.
+// Added last, so it also wins over appsettings and the command line.
+try
+{
+    builder.Configuration.AddInMemoryCollection(SecretFiles.FromEnvironment(Environment.GetEnvironmentVariables()));
+}
+catch (InvalidOperationException ex)
+{
+    return StartupFailure(ex.Message);
+}
+
 builder.Services.AddRazorComponents()
     .AddInteractiveServerComponents();
 
@@ -169,3 +180,10 @@ app.MapRazorComponents<App>()
 
 app.Run();
 return 0;
+
+static int StartupFailure(string message)
+{
+    using var loggerFactory = LoggerFactory.Create(logging => logging.AddConsole());
+    loggerFactory.CreateLogger("Kontainr.Startup").LogCritical("{Message}", message);
+    return 1;
+}

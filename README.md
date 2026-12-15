@@ -252,6 +252,41 @@ proxy on an internal network that only Kontainr joins. Compose deploy, Git stack
 self-update also start a helper container that mounts the host's `/var/run/docker.sock`
 directly.
 
+### Docker Secrets
+
+Any setting can be read from a file by adding `__FILE` to its name, which is how Docker and
+Compose secrets are mounted (`/run/secrets/<name>`). A trailing newline in the file is
+ignored. When both `NAME` and `NAME__FILE` are set, the file wins. A `__FILE` variable that
+points at a missing or unreadable file stops startup with a message naming the variable and
+path; secret values are never logged.
+
+```yaml
+services:
+  kontainr:
+    image: fennch/kontainr:latest
+    # ... as above ...
+    secrets:
+      - kontainr_username
+      - kontainr_password
+      - kontainr_passphrase
+    environment:
+      - KONTAINR_AUTH_USERNAME__FILE=/run/secrets/kontainr_username
+      - KONTAINR_AUTH_PASSWORD__FILE=/run/secrets/kontainr_password
+      - KONTAINR_KEY_PASSPHRASE__FILE=/run/secrets/kontainr_passphrase
+
+secrets:
+  kontainr_username:
+    file: ./secrets/kontainr_username
+  kontainr_password:
+    file: ./secrets/kontainr_password
+  kontainr_passphrase:
+    file: ./secrets/kontainr_passphrase
+```
+
+`Auth__Username__FILE` and `Auth__Password__FILE` work the same way. Compose bind-mounts
+file secrets with the host file's owner and mode, so the files must be readable by the user
+the container runs as (UID 10001 by default).
+
 ## Configuration
 
 ### Environment Variables
@@ -260,6 +295,7 @@ directly.
 |----------|-------------|---------|
 | `Auth__Username` | Login username. Required unless `Auth__Disabled` is set | *(none — startup fails)* |
 | `Auth__Password` | Login password. Required unless `Auth__Disabled` is set | *(none — startup fails)* |
+| `KONTAINR_AUTH_USERNAME`, `KONTAINR_AUTH_PASSWORD` | Other names for `Auth__Username` and `Auth__Password`, handy with Docker secrets. Setting both names to different values stops startup | |
 | `Auth__Disabled` | Run with no authentication at all. Logs a warning on every start | `false` |
 | `KONTAINR_KEY_PASSPHRASE` | Encrypts the Data Protection key ring at rest, so reading the data volume alone does not reveal stored credentials | *(none — key ring stored unencrypted)* |
 | `KONTAINR_DATA` | Data directory for settings & metrics | `/app/data` |

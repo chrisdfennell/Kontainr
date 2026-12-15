@@ -41,8 +41,8 @@ public sealed class AuthOptions
     /// </exception>
     public static AuthOptions FromConfiguration(IConfiguration config)
     {
-        var username = config["Auth:Username"];
-        var password = config["Auth:Password"];
+        var username = Either(config, "Auth:Username", "KONTAINR_AUTH_USERNAME");
+        var password = Either(config, "Auth:Password", "KONTAINR_AUTH_PASSWORD");
         var disabled = config.GetValue("Auth:Disabled", false);
 
         var hasUsername = !string.IsNullOrWhiteSpace(username);
@@ -74,6 +74,25 @@ public sealed class AuthOptions
         }
 
         return Enable(username!, password!);
+    }
+
+    /// <summary>
+    /// Reads a credential that can be set under two names: <c>Auth__X</c> and the
+    /// <c>KONTAINR_AUTH_X</c> form people use with Docker secrets (<c>KONTAINR_AUTH_X__FILE</c>).
+    /// Two different values are refused rather than silently picking one.
+    /// </summary>
+    private static string? Either(IConfiguration config, string key, string alias)
+    {
+        var value = config[key];
+        var aliasValue = config[alias];
+
+        if (string.IsNullOrWhiteSpace(aliasValue)) return value;
+        if (string.IsNullOrWhiteSpace(value) || value == aliasValue) return aliasValue;
+
+        var name = key.Replace(":", "__");
+        throw new InvalidOperationException(
+            $"{name} and {alias} are both set, to different values. They are the same setting: " +
+            $"remove one of them (and its __FILE form).");
     }
 
     /// <summary>
