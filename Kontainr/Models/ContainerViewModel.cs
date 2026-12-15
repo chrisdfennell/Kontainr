@@ -21,16 +21,18 @@ public class ContainerViewModel
 
     public string PortDisplay => Ports.Count == 0
         ? "-"
-        : string.Join(", ", IsHostNetwork
-            ? Ports.Select(p => $"{p.PrivatePort}/{p.Type}")
-            : Ports.Where(p => p.PublicPort > 0)
-                .Select(p => $"{p.PublicPort}:{p.PrivatePort}/{p.Type}"));
+        : string.Join(", ", PublicPorts.Select(p => IsHostNetwork
+            ? $"{p.PrivatePort}/{p.Type}"
+            : $"{p.PublicPort}:{p.PrivatePort}/{p.Type}"));
 
+    // Docker lists a port once per address family (0.0.0.0 and ::). The IP is not shown, so
+    // those entries are the same port here.
     public IEnumerable<(ushort PublicPort, ushort PrivatePort, string Type)> PublicPorts =>
-        IsHostNetwork
+        (IsHostNetwork
             ? Ports.Select(p => (p.PrivatePort, p.PrivatePort, p.Type))
             : Ports.Where(p => p.PublicPort > 0)
-                .Select(p => (p.PublicPort, p.PrivatePort, p.Type));
+                .Select(p => (p.PublicPort, p.PrivatePort, p.Type)))
+        .Distinct();
 
     public bool IsRunning => State.Equals("running", StringComparison.OrdinalIgnoreCase);
     public bool IsExited => State.Equals("exited", StringComparison.OrdinalIgnoreCase);

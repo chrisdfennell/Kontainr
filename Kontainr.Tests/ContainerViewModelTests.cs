@@ -50,4 +50,34 @@ public class ContainerViewModelTests
         Assert.Equal("8080:80/tcp", vm.PortDisplay);
         Assert.Equal([((ushort)8080, (ushort)80, "tcp")], vm.PublicPorts);
     }
+
+    [Fact]
+    public void A_port_published_on_IPv4_and_IPv6_is_shown_once()
+    {
+        // Docker lists one entry per address family; Kontainr does not show the IP.
+        var vm = ContainerViewModel.FromApi(Docker29Container(
+        [
+            new Port { IP = "0.0.0.0", PrivatePort = 80, PublicPort = 18099, Type = "tcp" },
+            new Port { IP = "::", PrivatePort = 80, PublicPort = 18099, Type = "tcp" },
+            new Port { IP = "0.0.0.0", PrivatePort = 53, PublicPort = 5353, Type = "udp" },
+            new Port { IP = "::", PrivatePort = 53, PublicPort = 5353, Type = "udp" },
+            new Port { IP = "0.0.0.0", PrivatePort = 53, PublicPort = 5353, Type = "tcp" },
+        ]));
+
+        Assert.Equal("18099:80/tcp, 5353:53/udp, 5353:53/tcp", vm.PortDisplay);
+        Assert.Equal(3, vm.PublicPorts.Count());
+    }
+
+    [Fact]
+    public void A_host_network_port_listed_twice_is_shown_once()
+    {
+        var vm = ContainerViewModel.FromApi(Docker29Container(
+        [
+            new Port { IP = "0.0.0.0", PrivatePort = 8080, Type = "tcp" },
+            new Port { IP = "::", PrivatePort = 8080, Type = "tcp" },
+        ], network: "host"));
+
+        Assert.Equal("8080/tcp", vm.PortDisplay);
+        Assert.Single(vm.PublicPorts);
+    }
 }
